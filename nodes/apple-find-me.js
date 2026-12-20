@@ -5,20 +5,69 @@ module.exports = function(RED) {
     var moment = require('moment-timezone');
     var GeoPoint = require('geopoint');
     var bodyParser = require('body-parser');
+    var path = require('path');
+    var os = require('os');
+    var { ICloudClient } = require('./lib/icloud');
 
+    // Persisted iCloud sessions (trust token + cookies) so 2FA is only needed once
+    var SessionDir = path.join(RED.settings.userDir || path.join(os.homedir(), '.node-red'), 'apple-find-me');
 
-    //Define Request Header
-    var RequestHeader = {
-        "Accept-Language": "de-DE",
-        "User-Agent": "FindMyiPhone/500 CFNetwork/758.4.3 Darwin/15.5.0",
-        "Authorization": "",
-        "X-Apple-Realm-Support": "1.0",
-        "X-Apple-AuthScheme": "UserIDGuest",
-        "X-Apple-Find-API-Ver": "3.0"
+    var StatusTexts = {
+        MFA_REQUIRED: "2FA code required - open the Apple account config node",
+        AUTHENTICATING: "Signing in to iCloud...",
+        AUTH_FAILED: "Sign-in failed - check Apple ID and password",
+        ACCOUNT_LOCKED: "Apple ID locked by Apple",
+        RATE_LIMITED: "Sign-in rate limited by Apple - retry later",
+        TERMS_UPDATE: "Accept the new iCloud terms on icloud.com",
+        NO_ACCOUNT: "A valid Apple-Account is required"
     };
 
-    //Constanten
-    const RootURL = 'https://fmipmobile.icloud.com/fmipservice/device/';
+    /**
+     * Fetch Find My devices through the account's iCloud client.
+     * The callback signature mirrors the former urllib callback: (err, data, res)
+     */
+    function findMyRequest(account, callback) {
+        if (!account || !account.client) {
+            callback(new Error("No account"), null, { statusCode: "NO_ACCOUNT", statusMessage: StatusTexts.NO_ACCOUNT });
+            return;
+        }
+        account.client.refreshDevices().then(
+            function(devices) { callback(null, { content: devices }, { statusCode: 200 }); },
+            function(err) { callback(err, null, { statusCode: err.code || -1, statusMessage: err.message }); }
+        );
+    }
+
+    /**
+     * Run a Find My device action (play sound / send message) with an urllib-like callback.
+     */
+    function findMyAction(account, action, callback) {
+        if (!account || !account.client) {
+            callback(new Error("No account"), null, { statusCode: "NO_ACCOUNT", statusMessage: StatusTexts.NO_ACCOUNT });
+            return;
+        }
+        action(account.client).then(
+            function(data) { callback(null, data, { statusCode: 200 }); },
+            function(err) {
+                var code = err.code === "HTTP_ERROR" && err.httpStatus ? err.httpStatus : (err.code || -1);
+                callback(err, null, { statusCode: code, statusMessage: err.message });
+            }
+        );
+    }
+
+    /**
+     * Show the status for a failed device request
+     */
+    function showRequestError(node, result) {
+        if (result.code === "MFA_REQUIRED" || result.code === "AUTHENTICATING") {
+            node.status({ fill: "yellow", shape: "ring", text: StatusTexts[result.code] });
+        } else if (StatusTexts[result.code]) {
+            node.status({ fill: "red", shape: "dot", text: StatusTexts[result.code] });
+            node.warn(result.message || StatusTexts[result.code]);
+        } else {
+            node.status({ fill: "red", shape: "dot", text: "Error: " + (result.message || result.code) });
+            node.warn(result.message || ("ErrorCode: " + result.code));
+        }
+    }
 
 
     /**
@@ -44,6 +93,37 @@ module.exports = function(RED) {
         node.timezone = config.timezone;
         node.timeformat = config.timeformat;
         node.timeout = config.timeout;
+
+        node.client = new ICloudClient({
+            username: node.appleid,
+            password: node.password,
+            dataDir: SessionDir,
+            timeout: (parseFloat(node.timeout) || 5) * 1000,
+            log: function(text) { node.debug(text); }
+        });
+        node.client.on("status", function(status) {
+            if (status.status === "mfa_required" && !status.message) {
+                node.warn("Apple requires a two-factor authentication code. Open the Apple account config node in the editor to enter it.");
+            } else if (status.status === "error" && status.message) {
+                node.error("iCloud sign-in failed: " + status.message);
+            } else if (status.status === "ready") {
+                node.log("Signed in to iCloud");
+            }
+        });
+
+        if (node.appleid && node.password) {
+            node.client.authenticate().catch(function() {
+                // Reported through the status event
+            });
+        }
+
+        node.on("close", function(removed, done) {
+            if (removed) {
+                node.client.clearSession();
+            }
+            node.client.close();
+            done();
+        });
     }
 
 
@@ -85,22 +165,9 @@ module.exports = function(RED) {
                 node.status({ fill: "red", shape: "dot", text: "A API-Key for Geolocation is required" });
             } else {
                 node.status({});
-                //Define Authentication to Request Header
-                RequestHeader.Authorization = "Basic " + Buffer.from(this.credentials.appleid + ":" + this.credentials.password).toString('base64');
-
-                //Define Request Content
-                //var RequestContent = { "clientContext": { "appVersion": "7.0", "fmly": "" + this.credentials.showfmly + "" } };
 
                 var DeviceRequest = new Promise(rtn => {
-                    urllib.request(RootURL + this.credentials.appleid + '/initClient', {
-                            method: 'POST',
-                            headers: RequestHeader,
-                            rejectUnauthorized: false,
-                            dataType: 'json',
-                            timeout: RED.nodes.getNode(config.account).timeout * 1000,
-                            //content: JSON.stringify(RequestContent)
-                            content: ''
-                        },
+                    findMyRequest(this.credentials,
                         function(err, data, res) {
                             if (!err && res.statusCode == 200) {
                                 var devices = {};
@@ -210,7 +277,7 @@ module.exports = function(RED) {
                                 });
                                 rtn({ "status": true, "code": 0, "data": devices });
                             } else {
-                                rtn({ "status": false, "code": res.statusCode, "data": null });
+                                rtn({ "status": false, "code": res.statusCode, "message": res.statusMessage, "data": null });
                             }
 
                         });
@@ -442,21 +509,7 @@ module.exports = function(RED) {
                     //Send Data
                     node.send(msg);
                 } else {
-                    if (DeviceRequestResult.code == -2) {
-                        node.status({ fill: "yellow", shape: "dot", text: "Await next run" });
-                    } else if (DeviceRequestResult.code == 401) {
-                        node.status({ fill: "red", shape: "dot", text: "401 - Not authorised" });
-                        node.emit("close", {});
-                    } else if (DeviceRequestResult.code == 404) {
-                        node.status({ fill: "red", shape: "dot", text: "404 - Page not found" });
-                        node.emit("close", {});
-                    } else if (DeviceRequestResult.code == 403) {
-                        node.status({ fill: "red", shape: "dot", text: "403 - Please check your Account-Information" });
-                        node.emit("close", {});
-                    } else {
-                        node.status({ fill: "red", shape: "dot", text: "ErrorCode: " + DeviceRequestResult.code });
-                        node.emit("close", {});
-                    }
+                    showRequestError(node, DeviceRequestResult);
                 }
             }
         });
@@ -485,22 +538,9 @@ module.exports = function(RED) {
                 node.status({ fill: "red", shape: "dot", text: "A API-Key for Geolocation is required" });
             } else {
                 node.status({});
-                //Define Authentication to Request Header
-                RequestHeader.Authorization = "Basic " + Buffer.from(this.credentials.appleid + ":" + this.credentials.password).toString('base64');
-
-                //Define Request Content
-                //var RequestContent = { "clientContext": { "appVersion": "7.0", "fmly": "" + this.credentials.showfmly + "" } };
 
                 var DeviceRequest = new Promise(rtn => {
-                    urllib.request(RootURL + this.credentials.appleid + '/initClient', {
-                            method: 'POST',
-                            headers: RequestHeader,
-                            rejectUnauthorized: false,
-                            dataType: 'json',
-                            timeout: RED.nodes.getNode(config.account).timeout * 1000,
-                            //content: JSON.stringify(RequestContent)
-                            content: ''
-                        },
+                    findMyRequest(this.credentials,
                         function(err, data, res) {
                             if (!err && res.statusCode == 200) {
                                 var devices = {};
@@ -610,7 +650,7 @@ module.exports = function(RED) {
                                 });
                                 rtn({ "status": true, "code": 0, "data": devices });
                             } else {
-                                rtn({ "status": false, "code": res.statusCode, "data": null });
+                                rtn({ "status": false, "code": res.statusCode, "message": res.statusMessage, "data": null });
                             }
 
                         });
@@ -842,21 +882,7 @@ module.exports = function(RED) {
                     //Send Data
                     node.send(msg);
                 } else {
-                    if (DeviceRequestResult.code == -2) {
-                        node.status({ fill: "yellow", shape: "dot", text: "Await next run" });
-                    } else if (DeviceRequestResult.code == 401) {
-                        node.status({ fill: "red", shape: "dot", text: "401 - Not authorised" });
-                        node.emit("close", {});
-                    } else if (DeviceRequestResult.code == 404) {
-                        node.status({ fill: "red", shape: "dot", text: "404 - Page not found" });
-                        node.emit("close", {});
-                    } else if (DeviceRequestResult.code == 403) {
-                        node.status({ fill: "red", shape: "dot", text: "403 - Please check your Account-Information" });
-                        node.emit("close", {});
-                    } else {
-                        node.status({ fill: "red", shape: "dot", text: "ErrorCode: " + DeviceRequestResult.code });
-                        node.emit("close", {});
-                    }
+                    showRequestError(node, DeviceRequestResult);
                 }
             }
         });
@@ -881,7 +907,7 @@ module.exports = function(RED) {
             } catch (e) {
                 node.status({ fill: "red", shape: "dot", text: "Please use a valid device id" });
             }
-            if (this.credentials.appleid == "" || this.credentials.appleid == undefined || this.credentials.password == "" || this.credentials.password == undefined) {
+            if (!this.credentials || this.credentials.appleid == "" || this.credentials.appleid == undefined || this.credentials.password == "" || this.credentials.password == undefined) {
                 node.status({ fill: "red", shape: "dot", text: "A valid Apple ID is required" });
             } else if (config.deviceid == undefined || config.deviceid == "") {
                 node.status({ fill: "red", shape: "dot", text: "A DeviceID is required" });
@@ -889,19 +915,8 @@ module.exports = function(RED) {
                 node.status({});
                 node.status({ fill: "blue", shape: "dot", text: "Sending..." });
 
-                //Define Authentication to Request Header
-                RequestHeader.Authorization = "Basic " + Buffer.from(this.credentials.appleid + ":" + this.credentials.password).toString('base64');
-
-                //Define Request Content
-                var RequestContent = { "clientContext": { "appVersion": "7.0", "fmly": true }, "device": DeviceID, "subject": config.subject };
-
-                urllib.request(RootURL + this.credentials.appleid + '/playSound', {
-                        method: 'POST',
-                        headers: RequestHeader,
-                        rejectUnauthorized: false,
-                        dataType: 'json',
-                        timeout: RED.nodes.getNode(config.account).timeout * 1000,
-                        content: JSON.stringify(RequestContent)
+                findMyAction(this.credentials, function(client) {
+                        return client.playSound(DeviceID, config.subject);
                     },
                     function(err, data, res) {
                         if (!err && res.statusCode == 200) {
@@ -910,6 +925,9 @@ module.exports = function(RED) {
                         } else if (res.statusCode == 500) {
                             msg.payload = { "status": "failed", "statusCode": res.statusCode, "message": res.statusMessage }
                             node.status({ fill: "red", shape: "dot", text: "Sending failed. Check your DeviceID" });
+                        } else if (StatusTexts[res.statusCode]) {
+                            msg.payload = { "status": "failed", "statusCode": res.statusCode, "message": res.statusMessage }
+                            showRequestError(node, { code: res.statusCode, message: res.statusMessage });
                         } else {
                             msg.payload = { "status": "failed", "statusCode": res.statusCode, "message": res.statusMessage }
                             node.status({ fill: "red", shape: "dot", text: "Sending failed. ErrorCode: " + res.statusCode });
@@ -953,7 +971,7 @@ module.exports = function(RED) {
                 node.status({ fill: "red", shape: "dot", text: "Please use a valid device id" });
             }
 
-            if (this.credentials.appleid == "" || this.credentials.appleid == undefined || this.credentials.password == "" || this.credentials.password == undefined) {
+            if (!this.credentials || this.credentials.appleid == "" || this.credentials.appleid == undefined || this.credentials.password == "" || this.credentials.password == undefined) {
                 node.status({ fill: "red", shape: "dot", text: "A valid Apple ID is required" });
             } else if (config.deviceid == undefined || config.deviceid == "") {
                 node.status({ fill: "red", shape: "dot", text: "A device is required" });
@@ -963,29 +981,8 @@ module.exports = function(RED) {
                 node.status({});
                 node.status({ fill: "blue", shape: "dot", text: "Sending..." });
 
-                //Define Authentication to Request Header
-                RequestHeader.Authorization = "Basic " + Buffer.from(this.credentials.appleid + ":" + this.credentials.password).toString('base64');
-
-                //Define Request Content
-                var RequestContent = {
-                    "clientContext": {
-                        "appVersion": "7.0",
-                        "fmly": true
-                    },
-                    "device": DeviceID,
-                    "sound": config.playsound,
-                    "subject": config.subject,
-                    "text": Text,
-                    "userText": true
-                };
-
-                urllib.request(RootURL + this.credentials.appleid + '/sendMessage', {
-                        method: 'POST',
-                        headers: RequestHeader,
-                        rejectUnauthorized: false,
-                        dataType: 'json',
-                        timeout: RED.nodes.getNode(config.account).timeout * 1000,
-                        content: JSON.stringify(RequestContent)
+                findMyAction(this.credentials, function(client) {
+                        return client.sendMessage(DeviceID, { subject: config.subject, text: Text, sound: config.playsound });
                     },
                     function(err, data, res) {
                         if (!err && res.statusCode == 200) {
@@ -994,6 +991,9 @@ module.exports = function(RED) {
                         } else if (res.statusCode == 500) {
                             msg.payload = { "status": "failed", "statusCode": res.statusCode, "message": res.statusMessage }
                             node.status({ fill: "red", shape: "dot", text: "Sending failed. Check your DeviceID" });
+                        } else if (StatusTexts[res.statusCode]) {
+                            msg.payload = { "status": "failed", "statusCode": res.statusCode, "message": res.statusMessage }
+                            showRequestError(node, { code: res.statusCode, message: res.statusMessage });
                         } else {
                             msg.payload = { "status": "failed", "statusCode": res.statusCode, "message": res.statusMessage }
                             node.status({ fill: "red", shape: "dot", text: "Sending failed. ErrorCode: " + res.statusCode });
@@ -1006,15 +1006,56 @@ module.exports = function(RED) {
     }
 
 
-    RED.httpAdmin.use('/apple-find-me-account/new-account', bodyParser.json());
-    RED.httpAdmin.post('/apple-find-me-account/new-account', async function(req, res) {
-        var appleid = req.body.appleid;
-        var password = req.body.password;
-        var id = req.body.id;
-        //var showfmly = req.body.showfmly;
-        var timezone = req.body.timezone;
-        var timeformat = req.body.timeformat;
+    function getAccountNode(req, res) {
+        var account = RED.nodes.getNode(req.params.id);
+        if (!account || !account.client) {
+            res.status(404).json({ status: "not_deployed", message: "Deploy the Apple account first, then sign in." });
+            return null;
+        }
+        return account;
+    }
 
+    function sendStatus(res, account, extra) {
+        res.json(Object.assign({}, account.client.getStatus(), extra || {}));
+    }
+
+    function sendError(res, account, err) {
+        res.status(400).json(Object.assign({}, account.client.getStatus(), { message: err.message, errorCode: err.code || null }));
+    }
+
+    RED.httpAdmin.get('/apple-find-me-account/:id/status', RED.auth.needsPermission('apple-find-me-account.read'), function(req, res) {
+        var account = getAccountNode(req, res);
+        if (account) {
+            sendStatus(res, account);
+        }
+    });
+
+    RED.httpAdmin.post('/apple-find-me-account/:id/login', RED.auth.needsPermission('apple-find-me-account.write'), function(req, res) {
+        var account = getAccountNode(req, res);
+        if (!account) return;
+        account.client.authenticate().then(
+            function() { sendStatus(res, account); },
+            function(err) { sendError(res, account, err); }
+        );
+    });
+
+    RED.httpAdmin.post('/apple-find-me-account/:id/sms', RED.auth.needsPermission('apple-find-me-account.write'), function(req, res) {
+        var account = getAccountNode(req, res);
+        if (!account) return;
+        account.client.requestSmsCode().then(
+            function(phone) { sendStatus(res, account, { message: "Code sent by SMS" + (phone ? " to " + phone : "") }); },
+            function(err) { sendError(res, account, err); }
+        );
+    });
+
+    RED.httpAdmin.use('/apple-find-me-account/:id/verify', bodyParser.json());
+    RED.httpAdmin.post('/apple-find-me-account/:id/verify', RED.auth.needsPermission('apple-find-me-account.write'), function(req, res) {
+        var account = getAccountNode(req, res);
+        if (!account) return;
+        account.client.verifyCode(req.body && req.body.code).then(
+            function() { sendStatus(res, account); },
+            function(err) { sendError(res, account, err); }
+        );
     });
 
     RED.nodes.registerType("apple-find-me-account", AppleFindMeAccount, {

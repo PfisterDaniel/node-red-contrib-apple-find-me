@@ -1,7 +1,9 @@
 # <img src="https://github.com/PfisterDaniel/node-red-contrib-apple-find-me/blob/master/nodes/icons/apple.svg" width="60"> [node-red](http://nodered.org)-contrib-apple-find-me
 This is a node-red node to get the current locations and other metrics of connected Apple devices.
 
-It work's without 2-Factor-Authentication (2FA) and retrive all connected devices.
+It uses the iCloud web sign-in (SRP + 2-Factor-Authentication) and retrieves all connected devices.
+
+Requirements: Node.js 22 or newer.
 
 Important: Family-Devices are not longer working!
 
@@ -55,7 +57,20 @@ Update:
 | Password | self explanatory |
 | Timezone | Select your Timezone |
 | Format | Define your Time-Format |
-| Request-Timeout | Define Request-Timeout in seconds |
+| Request-Timeout | Define Request-Timeout in seconds (sign-in requests use at least 30 seconds) |
+| Two-factor authentication | Sign in, request an SMS code and verify the 6-digit 2FA code (see below) |
+
+#### Two-factor authentication (2FA):
+Apple no longer allows the Find My API to be used with Apple ID and password only.
+  1. Enter Apple ID and password in the account node and **deploy** the flow.
+  2. The node signs in and Apple sends a 6-digit code to your trusted devices.
+  3. Open the account node again, enter the code in the *Two-factor authentication* section and click **Verify**.
+     If no code arrives, click **Send code by SMS** or **Sign in / resend code**.
+  4. The session and the trust token are stored in `<Node-RED user dir>/apple-find-me/` (file mode 0600).
+     The code is only needed again when Apple expires the trust (usually after about 2 months).
+
+While a code is required, the other nodes show *2FA code required*. After wrong credentials the node does not retry
+automatically (to avoid Apple locking your Apple ID); fix the credentials and deploy again or click **Sign in**.
 
 
 #### Parameter (Locate my Devices):
@@ -174,6 +189,7 @@ Update:
 | 1.1.5 | Bug fixed: Problem with Package.json in 1.1.4 |
 | 1.1.7 | Bug fix and add new Geolocation-Provider (BingMaps, Geoapify, LocationIQ, Positionstack, Tomtom) |
 | 1.1.8 | Bug fix and add distances (remove slow Elevation API [Issue #27](https://github.com/PfisterDaniel/node-red-contrib-apple-find-me/issues/27)) |
+| 1.2.0 | Support Apple's 2-Factor-Authentication: new iCloud web sign-in (SRP), 2FA code entry in the account node, persisted trust token, new Find My web API. Requires Node.js >= 22 |
 
 ## Bugs and feature requests
 Please create an issue in [GitHub](https://github.com/PfisterDaniel/node-red-contrib-apple-find-me/issues)
