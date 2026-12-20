@@ -31,41 +31,77 @@
         label: function() {
             return this.name || "Apple Account";
         },
-        oneditsave: function() {
-            console.log('save', this);
+        oneditprepare: function() {
             var node = this;
-            var appleid = $('#node-config-input-appleid').val();
-            var password = $('#node-config-input-password').val();
-            //var showfmly = $('#node-config-input-showfmly').val();
-            var timezone = $('#node-config-input-timezone').val();
-            var timeformat = $('#node-config-input-timeformat').val();
-            var timeout = $('#node-config-input-timeout').val();
-            if (password != '_PWD_') {
-                var account = {
-                    id: node.id,
-                    appleid: appleid,
-                    password: password,
-                    //showfmly: showfmly,
-                    timezone: timezone,
-                    timeformat: timeformat
+            var baseUrl = 'apple-find-me-account/' + encodeURIComponent(node.id) + '/';
+            var labels = {
+                idle: "Not signed in",
+                authenticating: "Signing in...",
+                mfa_required: "Waiting for the 2FA verification code",
+                verifying: "Verifying code...",
+                ready: "Signed in",
+                error: "Error",
+                not_deployed: "Not deployed"
+            };
+            var colors = { ready: "#2e7d32", error: "#c62828", mfa_required: "#ef6c00" };
+
+            function render(data) {
+                data = data || {};
+                var text = labels[data.status] || data.status || "Unknown";
+                if (data.status === "mfa_required" && data.trustedPhone) {
+                    text += " (trusted phone: " + data.trustedPhone + ")";
                 }
-                $.ajax({
-                    data: JSON.stringify(account),
-                    url: 'apple-find-me-account/new-account',
+                $('#apple-find-me-2fa-status').text(text).css('color', colors[data.status] || '');
+                $('#apple-find-me-2fa-message').text(data.message || '');
+                var deployed = data.status !== "not_deployed";
+                var mfa = data.status === "mfa_required";
+                $('#apple-find-me-2fa-login').prop('disabled', !deployed || data.status === "authenticating" || data.status === "verifying");
+                $('#apple-find-me-2fa-sms').prop('disabled', !mfa);
+                $('#apple-find-me-2fa-code').prop('disabled', !mfa);
+                $('#apple-find-me-2fa-verify').prop('disabled', !mfa);
+            }
+
+            function call(method, action, body) {
+                return $.ajax({
+                    url: baseUrl + action,
+                    type: method,
                     contentType: 'application/json',
-                    type: 'POST',
-                    processData: false
+                    data: body ? JSON.stringify(body) : undefined,
+                    dataType: 'json'
+                }).then(render, function(xhr) {
+                    render(xhr.responseJSON || { status: "error", message: xhr.statusText });
                 });
             }
-        },
-        oneditprepare: function() {
-            console.log('prepare', this);
-            /*if (this.showfmly === undefined) {
-                $("#node-config-input-showfmly").prop('checked', false);
-            }*/
+
+            function refresh() {
+                call('GET', 'status');
+            }
+
+            $('#apple-find-me-2fa-login').on('click', function() {
+                render({ status: "authenticating" });
+                call('POST', 'login');
+            });
+            $('#apple-find-me-2fa-sms').on('click', function() {
+                call('POST', 'sms');
+            });
+            $('#apple-find-me-2fa-verify').on('click', function() {
+                var code = $('#apple-find-me-2fa-code').val();
+                render({ status: "verifying" });
+                call('POST', 'verify', { code: code }).always(function() {
+                    $('#apple-find-me-2fa-code').val('');
+                });
+            });
+
+            refresh();
+            node._appleFindMeTimer = setInterval(refresh, 5000);
         },
         oneditsave: function() {
-            console.log('saved', this);
+            clearInterval(this._appleFindMeTimer);
+            delete this._appleFindMeTimer;
+        },
+        oneditcancel: function() {
+            clearInterval(this._appleFindMeTimer);
+            delete this._appleFindMeTimer;
         }
     });
 </script>
@@ -688,6 +724,30 @@
     <div class="form-row">
         <label for="node-config-input-timeout" style="width:140px"><i class="fa fa-history"></i> Request-Timeout:</label>
         <input type="text" id="node-config-input-timeout" style="display:inline-block; width:80px; vertical-align:middle;" placeholder="5"><span>   Seconds</span>
+    </div>
+    <hr>
+    <div class="form-row">
+        <label style="width:auto"><i class="fa fa-shield"></i> Two-factor authentication</label>
+    </div>
+    <div class="form-row">
+        <label style="width:100px">Status:</label>
+        <span id="apple-find-me-2fa-status" style="font-weight:bold"></span>
+        <div id="apple-find-me-2fa-message" style="margin-left:100px; font-size:0.9em"></div>
+    </div>
+    <div class="form-row">
+        <label style="width:100px"></label>
+        <button type="button" class="red-ui-button" id="apple-find-me-2fa-login"><i class="fa fa-sign-in"></i> Sign in / resend code</button>
+        <button type="button" class="red-ui-button" id="apple-find-me-2fa-sms"><i class="fa fa-mobile"></i> Send code by SMS</button>
+    </div>
+    <div class="form-row">
+        <label for="apple-find-me-2fa-code" style="width:100px">Code:</label>
+        <input type="text" id="apple-find-me-2fa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" style="width:100px">
+        <button type="button" class="red-ui-button" id="apple-find-me-2fa-verify"><i class="fa fa-check"></i> Verify</button>
+    </div>
+    <div class="form-tips">
+        <p>Apple requires two-factor authentication. Enter your Apple ID and password and <b>deploy</b> first.
+        The node then signs in and Apple sends a 6-digit code to your trusted devices. Enter the code here and click <b>Verify</b>.
+        The session is stored in the Node-RED user directory, so the code is only needed again when Apple expires the trust (usually after about 2 months).</p>
     </div>
     <!-- Familiy Devices are not longer working-->
     <!--<hr>
