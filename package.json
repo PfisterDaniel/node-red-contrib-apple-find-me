@@ -2,8 +2,12 @@
     "name": "node-red-contrib-apple-find-me",
     "version": "1.2.0",
     "description": "This is a node-red node to get the current locations and other metrics of connected Apple devices",
+    "files": [
+        "nodes",
+        "images"
+    ],
     "scripts": {
-        "test": "echo \"Error: no test specified\" && exit 1"
+        "test": "node --test test/registration.test.js"
     },
     "repository": {
         "type": "git",
@@ -35,9 +39,9 @@
     },
     "homepage": "https://github.com/PfisterDaniel/node-red-contrib-apple-find-me#readme",
     "dependencies": {
-        "body-parser": "^1.20.0",
+        "body-parser": "^1.20.9",
         "geopoint": "^1.0.1",
-        "moment-timezone": "^0.5.34",
+        "moment-timezone": "^0.5.48",
         "urllib": "^2.36.1"
     },
     "engines": {

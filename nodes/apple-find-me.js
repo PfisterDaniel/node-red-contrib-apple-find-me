@@ -291,7 +291,6 @@ module.exports = function(RED) {
                 //Wait for Device-Request
                 var DeviceRequestResult = await DeviceRequest;
 
-                console.log(DeviceRequestResult);
 
                 if (DeviceRequestResult.status) {
                     msg.payload = DeviceRequestResult.data;
@@ -318,7 +317,7 @@ module.exports = function(RED) {
                                         {id:"geoapify", url:`https://api.geoapify.com/v1/geocode/reverse?lat=${msg.payload[item][device].locationInfo.latitude}&lon=${msg.payload[item][device].locationInfo.longitude}&apiKey=${config.geoApiKey}`},
                                         {id:"locationiq_eu", url:`https://eu1.locationiq.com/v1/reverse?key=${config.geoApiKey}&lat=${msg.payload[item][device].locationInfo.latitude}&lon=${msg.payload[item][device].locationInfo.longitude}&format=json`},
                                         {id:"locationiq_usa", url:`https://us1.locationiq.com/v1/reverse?key=${config.geoApiKey}&lat=${msg.payload[item][device].locationInfo.latitude}&lon=${msg.payload[item][device].locationInfo.longitude}&format=json`},
-                                        {id:"positionstack", url:`http://api.positionstack.com/v1/reverse?access_key=${config.geoApiKey}&query=${msg.payload[item][device].locationInfo.latitude},${msg.payload[item][device].locationInfo.longitude}&output=json&limit=1`},
+                                        {id:"positionstack", url:`https://api.positionstack.com/v1/reverse?access_key=${config.geoApiKey}&query=${msg.payload[item][device].locationInfo.latitude},${msg.payload[item][device].locationInfo.longitude}&output=json&limit=1`},
                                         {id:"tomtom", url:`https://api.tomtom.com/search/2/reverseGeocode/${msg.payload[item][device].locationInfo.latitude}%2C${msg.payload[item][device].locationInfo.longitude}?key=${config.geoApiKey}&ext=json`},
                                         
                                     ];
@@ -664,7 +663,6 @@ module.exports = function(RED) {
                 //Wait for Device-Request
                 var DeviceRequestResult = await DeviceRequest;
 
-                console.log(DeviceRequestResult);
 
                 if (DeviceRequestResult.status) {
                     msg.payload = DeviceRequestResult.data;
@@ -691,7 +689,7 @@ module.exports = function(RED) {
                                         {id:"geoapify", url:`https://api.geoapify.com/v1/geocode/reverse?lat=${msg.payload[item][device].locationInfo.latitude}&lon=${msg.payload[item][device].locationInfo.longitude}&apiKey=${config.geoApiKey}`},
                                         {id:"locationiq_eu", url:`https://eu1.locationiq.com/v1/reverse?key=${config.geoApiKey}&lat=${msg.payload[item][device].locationInfo.latitude}&lon=${msg.payload[item][device].locationInfo.longitude}&format=json`},
                                         {id:"locationiq_usa", url:`https://us1.locationiq.com/v1/reverse?key=${config.geoApiKey}&lat=${msg.payload[item][device].locationInfo.latitude}&lon=${msg.payload[item][device].locationInfo.longitude}&format=json`},
-                                        {id:"positionstack", url:`http://api.positionstack.com/v1/reverse?access_key=${config.geoApiKey}&query=${msg.payload[item][device].locationInfo.latitude},${msg.payload[item][device].locationInfo.longitude}&output=json&limit=1`},
+                                        {id:"positionstack", url:`https://api.positionstack.com/v1/reverse?access_key=${config.geoApiKey}&query=${msg.payload[item][device].locationInfo.latitude},${msg.payload[item][device].locationInfo.longitude}&output=json&limit=1`},
                                         {id:"tomtom", url:`https://api.tomtom.com/search/2/reverseGeocode/${msg.payload[item][device].locationInfo.latitude}%2C${msg.payload[item][device].locationInfo.longitude}?key=${config.geoApiKey}&ext=json`},
                                         
                                     ];
